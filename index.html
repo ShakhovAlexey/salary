@@ -1085,7 +1085,7 @@ function renderStats() {
   const seg = el("div", { class:"seg" });
   [["month","По месяцу"],["year","По годам"]].forEach(([k, t]) => {
     const b = el("button", { class:"seg-btn" + (mode === k ? " on" : ""), text: t });
-    b.addEventListener("click", () => { state.statsMode = k; render(); });
+    b.addEventListener("click", () => { state.statsMode = k; render(); track("stats/" + k, true); });
     seg.appendChild(b);
   });
   w.appendChild(seg);
@@ -1715,7 +1715,7 @@ function render() {
       }
     }});
     misc.appendChild(resetBtn);
-    misc.appendChild(el("div", { class:"hint", style:"text-align:center", text:"версия приложения: 37" }));
+    misc.appendChild(el("div", { class:"hint", style:"text-align:center", text:"версия приложения: 38" }));
 
     // Настройки: список разделов → отдельная страница для каждого
     const cards = [...settingsWrap.children];
@@ -1757,6 +1757,8 @@ function render() {
           ["forecast", "Прогноз «если 240 ч»", "12 месяцев вперёд", ICONS.trend],
           ["taxyear", "Годовой прогноз налога", "по введённым месяцам", ICONS.doc]]],
         ["Прочее", [
+          ["rateApp", "Оценить приложение", tm.rated ? "твоя оценка: " + "★".repeat(tm.rated) : "звёзды от 1 до 5", ICONS.target],
+          ["telemetry", "Анонимная статистика", tm.consent === true ? "включена — помогает улучшать приложение" : "выключена", ICONS.trend],
           ["wizard", "Мастер настройки", "ставка, баллы, город, пенсия", ICONS.compass],
           ["reset", "Сбросить все данные", "удалить смены и настройки", ICONS.trash]]]
       ];
@@ -1770,11 +1772,14 @@ function render() {
           if (key !== "reset") row.appendChild(el("span", { class:"set-chev", text:"›" }));
           row.addEventListener("click", () => {
             if (key === "steps") { pasteFromSteps(); return; }
+            if (key === "rateApp") { showRating(); return; }
+            if (key === "telemetry") { if (tm.consent === true) { if (confirm("Выключить анонимную статистику?")) { tm.consent = false; tmSave(); render(); } } else showConsent(); return; }
             if (key === "stepsOut") { sendScheduleToSteps(); return; }
             if (key === "import") { const c = find("Загрузить табели и листки PDF"); const inp = c && c.querySelector("input[type=file]"); if (inp) inp.click(); return; }
             if (key === "wizard") { state.showWizard = true; state.wizStep = 0; render(); return; }
             if (key === "reset") { const c = find("Прочее"); const b = c && c.querySelector(".reset-btn"); if (b) b.click(); return; }
             if (key === "forecast") state.showForecast = true;
+            track("settings/" + key, true);
             state.settingsPage = key; render(); window.scrollTo(0, 0);
           });
           list.appendChild(row);
@@ -1785,7 +1790,7 @@ function render() {
       const hidden = el("div", { style:"display:none" });
       [find("Загрузить табели и листки PDF"), find("Прочее")].forEach(c => { if (c) hidden.appendChild(c); });
       settingsWrap.appendChild(hidden);
-      settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;margin-top:16px", text:"версия приложения: 37" }));
+      settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;margin-top:16px", text:"версия приложения: 38" }));
     }
     app.appendChild(state.view === "salary" ? salaryWrap : settingsWrap);
   }
@@ -1824,7 +1829,7 @@ function render() {
     const b = el("button", { class:"nav-item" + (state.view === v ? " active" : ""), "aria-label": lab });
     const ico = el("span", { class:"nav-ico" }); ico.innerHTML = ic;
     b.appendChild(ico); b.appendChild(el("span", { class:"nav-lab", text: lab }));
-    b.addEventListener("click", () => { if (state.view === v) { if (v === "settings" && state.settingsPage) { state.settingsPage = null; render(); } return; } state.view = v; state.settingsPage = null; state.multiMode = false; saveData(); render(); window.scrollTo(0, 0); });
+    b.addEventListener("click", () => { if (state.view === v) { if (v === "settings" && state.settingsPage) { state.settingsPage = null; render(); } return; } state.view = v; state.settingsPage = null; state.multiMode = false; saveData(); render(); window.scrollTo(0, 0); track("tab/" + v, true); });
     bottomBar.appendChild(b);
   });
   app.appendChild(bottomBar);
@@ -2195,11 +2200,12 @@ async function importTimesheetFile(files) {
       let lines = []; const slips = [];
       for (const f of files) {
         const rows = await pdfRows(await readBuf(f));
-        if (isPayslip(rows)) { const p = parsePayslip(rows); if (p.ym) slips.push(p); }
+        if (isPayslip(rows)) { const p = parsePayslip(rows); if (p.ym && p.net !== null) { slips.push(p); track("pdf/payslip-ok"); } else track("pdf/payslip-fail"); }
         else lines = lines.concat(rowsToLines(rows));
       }
       const r = parseTimesheet(lines);
       const yms = Object.keys(r.months).filter(ym => r.months[ym].n + r.months[ym].vac > 0).sort();
+      if (lines.length) track(yms.length ? "pdf/timesheet-ok" : "pdf/timesheet-fail");
       if (!yms.length && !slips.length) { alert("Не нашёл в файлах ни смен, ни листка зарплаты. Нужен табель часов (rper6…) или листок (PaySlip…)."); return; }
       if (yms.length) {
       const msg = yms.map(ym => { const x = r.months[ym]; return MONTHS_RU[+ym.slice(5) - 1] + " " + ym.slice(0, 4) + ": смен " + x.n + (x.tor ? " (торанут " + x.tor + ")" : "") + (x.vac ? ", отпуск " + x.vac + " дн." : ""); }).join("\n");
@@ -2238,7 +2244,7 @@ async function importTimesheetFile(files) {
         }
       }
       render();
-    } catch (e) { alert("Не удалось прочитать PDF: " + e.message); }
+    } catch (e) { track("pdf/error"); alert("Не удалось прочитать PDF: " + e.message); }
   }
 }
 function renderTimesheetCard() {
@@ -2254,6 +2260,72 @@ function renderTimesheetCard() {
 }
 // ── Android-приложение (APK): будильник на смены и виджет ──
 const IN_APP = !!(window.Android && window.Android.isApp);
+
+// ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
+const APP_VERSION = "38";
+const TM_KEY = "salary_tm";
+const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
+const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
+const tmQueue = [], tmOnce = {};
+let tmLoaded = false;
+window.goatcounter = { no_onload: true, allow_local: false };
+function tmPlatform() { const u = navigator.userAgent; return /android/i.test(u) ? "android" : (/iphone|ipad|ipod/i.test(u) ? "ios" : "pc"); }
+function tmKind() { return IN_APP ? "apk" : (window.matchMedia && matchMedia("(display-mode: standalone)").matches ? "web-installed" : "web"); }
+function tmLoad() {
+  if (tmLoaded || tm.consent !== true || location.protocol === "file:") return;
+  tmLoaded = true;
+  const sc = document.createElement("script");
+  sc.async = true; sc.src = "https://gc.zgo.at/count.js";
+  sc.setAttribute("data-goatcounter", "https://zarplata-tama.goatcounter.com/count");
+  sc.onload = () => { while (tmQueue.length) tmSend(tmQueue.shift()); };
+  document.head.appendChild(sc);
+}
+function tmSend(e) { try { if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: e, title: e, event: true }); else tmQueue.push(e); } catch (x) {} }
+// событие: путь вида "pdf/payslip-ok"; once — не чаще раза за запуск
+function track(ev, once) {
+  if (tm.consent !== true) return;
+  if (once) { if (tmOnce[ev]) return; tmOnce[ev] = 1; }
+  tmLoad(); tmSend(ev);
+}
+function tmStart() {
+  if (tm.consent !== true) return;
+  track("open/" + tmKind(), true);
+  track("platform/" + tmPlatform(), true);
+  track("version/" + APP_VERSION, true);
+}
+window.addEventListener("error", (e) => { track("error/" + String(e.message || "?").replace(/[^\w .:-]/g, "").slice(0, 60), true); });
+function showConsent() {
+  const ov = el("div", { class:"modal-overlay" }), m = el("div", { class:"modal" });
+  m.appendChild(el("div", { class:"modal-title", text:"Помочь улучшить приложение?" }));
+  m.appendChild(el("div", { class:"modal-sub", style:"font-size:13px;color:#94a3b8;line-height:1.5", text:"Приложение будет анонимно сообщать автору: версия APK или браузер, номер версии, какими разделами пользуются, получилось ли прочитать PDF и совпал ли расчёт с листком. Суммы, смены, ставка, заметки и имена никуда не отправляются. Выключить можно в любой момент в Настройках." }));
+  const row = el("div", { style:"display:flex;gap:10px" });
+  const no = el("button", { class:"toggle-btn", style:"flex:1;justify-content:center", text:"Нет, спасибо" });
+  const yes = el("button", { class:"toggle-btn", style:"flex:1;justify-content:center;background:var(--accent-bg);color:#fff", text:"Да, помочь" });
+  const done = (v) => { tm.consent = v; tmSave(); ov.remove(); if (v) tmStart(); if (state.view === "settings") render(); };
+  no.addEventListener("click", () => done(false)); yes.addEventListener("click", () => done(true));
+  row.appendChild(no); row.appendChild(yes); m.appendChild(row); ov.appendChild(m); document.body.appendChild(ov);
+}
+function showRating() {
+  const ov = el("div", { class:"modal-overlay" }), m = el("div", { class:"modal" });
+  ov.addEventListener("click", (e) => { if (e.target === ov) ov.remove(); });
+  m.appendChild(el("div", { class:"modal-title", text:"Оцени приложение" }));
+  m.appendChild(el("div", { class:"modal-sub", text:"Оценка анонимная. Если что-то не так — напиши в поддержку, это поможет больше всего." }));
+  let pick = tm.rated || 0;
+  const stars = el("div", { style:"display:flex;justify-content:center;gap:8px;margin:6px 0 16px" });
+  const draw = () => [...stars.children].forEach((b, i) => { b.textContent = i < pick ? "★" : "☆"; b.style.color = i < pick ? "#f5b400" : "#64748b"; });
+  for (let i = 1; i <= 5; i++) { const b = el("button", { style:"background:none;border:none;font-size:40px;cursor:pointer;padding:0 2px" }); b.addEventListener("click", () => { pick = i; draw(); }); stars.appendChild(b); }
+  draw(); m.appendChild(stars);
+  const send = el("button", { class:"toggle-btn", style:"justify-content:center;width:100%;background:var(--accent-bg);color:#fff", text:"Отправить оценку" });
+  send.addEventListener("click", () => {
+    if (!pick) return;
+    const was = tm.consent; tm.consent = true; track("rate/" + pick); tm.consent = was;
+    tm.rated = pick; tmSave(); ov.remove();
+    alert(pick <= 3 ? "Спасибо! Напиши, пожалуйста, что не так — кнопка «Написать в поддержку» в Настройках." : "Спасибо за оценку!");
+    if (state.view === "settings") render();
+  });
+  m.appendChild(send); ov.appendChild(m); document.body.appendChild(ov);
+}
+
 const ALARM_DEFAULT = { morning:"04:45", day12:"08:00", day:"12:30", night8:"20:00", night12:"16:00" };
 const ALARM_NAMES = { morning:"Утро (8 и 12ч)", day12:"День 12ч (с 09:30)", day:"День (с 14:00)", night8:"Ночь 8ч", night12:"Ночь 12ч" };
 function alarmKind(t) { const b = baseType(t); return b === "morning12" ? "morning" : b; }
@@ -2335,6 +2407,7 @@ function renderPayslipCard(netCalc) {
   card.appendChild(inp); card.appendChild(up);
   if (pn !== undefined) card.appendChild(el("div", { class:"money", style:"font-size:12px;margin-top:6px;color:" + (Math.abs(netCalc.net - pn) < 50 ? "#34d399" : "#fbbf24"),
     text:"Сверка: приложение " + Math.round(netCalc.net).toLocaleString() + " ₪ · листок " + Math.round(pn).toLocaleString() + " ₪ · разница " + (Math.round(netCalc.net - pn) === 0 ? "0" : Math.round(netCalc.net - pn).toLocaleString()) + " ₪" }));
+  if (pn !== undefined && pn > 0) { const dp = Math.abs(netCalc.net - pn) / pn * 100; track("match/" + (dp < 0.5 ? "ok" : dp < 2 ? "diff-under-2pct" : dp < 5 ? "diff-2-5pct" : "diff-over-5pct"), true); }
   if (!open) return card;
   card.appendChild(el("div", { style:"font-size:11px;color:#8391a7;margin:8px 0", text:"Только для этого месяца. Пустое поле — считается по общим правилам." }));
   [["Ставка, ₪/ч (שכר שעה)", "ratesM"], ["Бонус за часы, код 167", "hbM"], ["За приведённого работника, код 167", "refM"], ["Дмей хавраа, код 160", "recupM"], ["Зкифот (סה״כ זקיפות)", "zkifotM"],
@@ -2757,6 +2830,8 @@ window.addEventListener("hashchange", function () { setTimeout(importFromSteps, 
 if (state.view === "summary") state.view = "salary";
 migratePremiums();
 render();
+if (tm.consent === undefined) setTimeout(() => { if (!state.showWizard && !document.querySelector(".modal-overlay")) showConsent(); }, 2500);
+else tmStart();
 if (IN_APP) setTimeout(syncApp, 500);
 setTimeout(importFromSteps, 300);
 </script>
