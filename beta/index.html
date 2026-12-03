@@ -303,6 +303,30 @@
   .hbar-val { font-variant-numeric:tabular-nums; font-weight:700; }
   body.hide-money .money { filter:blur(7px); }
   .beta-badge { position:fixed; top:8px; left:8px; z-index:60; background:#d95926; color:#fff; font-size:11px; font-weight:800; letter-spacing:.5px; padding:3px 8px; border-radius:6px; pointer-events:none; }
+
+  .aw-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .aw { background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 10px; text-align:center; opacity:.55; }
+  .aw.done { opacity:1; border-color:#f5b40066; background:linear-gradient(180deg,#f5b40014,transparent); }
+  .aw-ico { font-size:30px; filter:grayscale(1); } .aw.done .aw-ico { filter:none; }
+  .aw-name { font-weight:800; font-size:14px; margin-top:4px; } .aw-desc { font-size:11.5px; color:var(--muted); margin-top:3px; }
+  .aw-bar { height:6px; background:var(--surface-2); border-radius:3px; overflow:hidden; margin-top:8px; } .aw-bar > div { height:100%; background:#f5b400; border-radius:3px; }
+  .wr-open { width:100%; margin-top:12px; min-height:46px; border:none; border-radius:12px; background:linear-gradient(90deg,#be185d,#6d28d9); color:#fff; font-weight:800; font-size:14px; cursor:pointer; }
+  .wr { position:fixed; inset:0; z-index:1000; color:#fff; display:flex; flex-direction:column; user-select:none; transition:background .4s; }
+  .wr-bars { display:flex; gap:4px; padding:12px 12px 0; } .wr-bar { flex:1; height:3px; background:#ffffff40; border-radius:2px; overflow:hidden; } .wr-bar > div { height:100%; background:#fff; }
+  @keyframes wrfill { from { width:0 } to { width:100% } }
+  .wr-x { position:absolute; top:22px; right:12px; background:#0004; border:none; color:#fff; width:36px; height:36px; border-radius:18px; font-size:16px; cursor:pointer; }
+  .wr-body { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; animation:wrin .45s ease; }
+  @keyframes wrin { from { opacity:0; transform:translateY(16px) } to { opacity:1; transform:none } }
+  .wr-ico { font-size:64px; } .wr-big { font-size:44px; font-weight:900; margin-top:12px; letter-spacing:-1px; } .wr-cap { font-size:17px; line-height:1.45; margin-top:12px; max-width:320px; opacity:.92; white-space:pre-line; }
+  .wr-share { margin-top:24px; background:#fff; color:#111; border:none; border-radius:24px; padding:12px 22px; font-weight:800; font-size:15px; cursor:pointer; }
+  .fx-canvas { position:fixed; inset:0; pointer-events:none; z-index:40; }
+  .toast { position:fixed; left:50%; bottom:90px; transform:translate(-50%,20px); background:#1e293b; color:#fff; border:1px solid #f5b40088; padding:12px 16px; border-radius:14px; font-weight:700; font-size:14px; z-index:1002; opacity:0; transition:all .35s; box-shadow:0 8px 24px #0008; }
+  .toast.show { opacity:1; transform:translate(-50%,0); }
+  .menorah { position:absolute; top:10px; right:12px; display:flex; align-items:flex-end; gap:3px; pointer-events:none; }
+  .candle { width:3px; height:12px; background:#93c5fd; border-radius:1px; position:relative; } .candle.shamash { height:17px; }
+  .candle.lit::after { content:""; position:absolute; left:-2px; top:-8px; width:7px; height:8px; border-radius:50% 50% 50% 50%/60% 60% 40% 40%; background:radial-gradient(#fff7cc,#f5b400 60%,#d95926); animation:flick 1.2s infinite alternate; }
+  @keyframes flick { from { transform:scale(1) } to { transform:scale(.8) translateY(1px) } }
+  body.hide-money .wr .money { filter:blur(10px); }
 </style>
 </head>
 <body>
@@ -1084,6 +1108,186 @@ function section(key, title, sub, build) {
   if (open) { if (sub) c.appendChild(el("div", { class:"hint", style:"margin:4px 0 10px", text: sub })); build(c); }
   return c;
 }
+
+// ══════════ Награды, итоги года, праздничное оформление ══════════
+const isWorkType = (t) => t && t !== "off" && t !== "vac";
+// все отработанные смены до сегодняшнего дня включительно: [{y,m,d,date,type,base}]
+function workedShifts(yearOnly) {
+  const today = new Date(); today.setHours(23, 59, 59);
+  return Object.keys(state.shifts).sort().map(k => {
+    const y = +k.slice(0, 4), m = +k.slice(5, 7) - 1, d = +k.slice(8, 10), t = state.shifts[k].type;
+    return { y, m, d, date: new Date(y, m, d), type: t, base: baseType(t || "off") };
+  }).filter(x => isWorkType(x.type) && x.date <= today && (!yearOnly || x.y === yearOnly));
+}
+function longestStreak(list) {
+  let best = 0, cur = 0, prev = null;
+  list.forEach(x => { cur = prev && (x.date - prev) / 864e5 === 1 ? cur + 1 : 1; best = Math.max(best, cur); prev = x.date; });
+  return best;
+}
+const isHolyShift = (x) => isHoly(x.y, x.m, x.d) || (x.base.indexOf("night") === 0 && isHoly(x.y, x.m, x.d + 1));
+function shiftFacts(yearOnly) {
+  const L = workedShifts(yearOnly);
+  const cnt = (f) => L.filter(f).length;
+  return {
+    list: L, total: L.length,
+    nights: cnt(x => x.base.indexOf("night") === 0),
+    mornings: cnt(x => x.base.indexOf("morning") === 0),
+    days: cnt(x => x.base.indexOf("day") === 0),
+    tor: cnt(x => x.type.indexOf("tor_") === 0),
+    holy: cnt(isHolyShift),
+    long12: cnt(x => /12$/.test(x.base)),
+    hours: L.reduce((s2, x) => s2 + ((SHIFT_SPEC[x.base] || {}).hours || 0), 0),
+    streak: longestStreak(L),
+    vac: Object.keys(state.shifts).filter(k => state.shifts[k].type === "vac" && (!yearOnly || +k.slice(0, 4) === yearOnly)).length
+  };
+}
+function achievements() {
+  const f = shiftFacts(), rows = allMonths();
+  const best = rows.reduce((a, r) => !a || r.net > a.net ? r : a, null);
+  const maxH = rows.reduce((a, r) => Math.max(a, r.hours), 0);
+  const exact = rows.filter(r => r.fromSlip && Math.abs(r.netCalc - r.net) <= 5).length;
+  const ref = rows.reduce((a, r) => a + (r.ref || 0), 0);
+  const tiers = (id, ico, name, val, steps, unit, desc) => steps.map((n, i) => ({ id: id + n, ico, name: name + (steps.length > 1 ? " " + ["I","II","III","IV"][i] : ""), desc: desc.replace("{n}", n), val, goal: n, unit }));
+  return [].concat(
+    tiers("streak", "🔥", "Без выходных", f.streak, [7], "дн.", "{n} смен подряд"),
+    tiers("night", "🌙", "Ночной волк", f.nights, [50, 150, 300], "ночей", "{n} ночных смен"),
+    tiers("morning", "🌅", "Жаворонок", f.mornings, [50, 150, 300], "утр", "{n} утренних смен"),
+    tiers("holy", "✡️", "Шаббат-герой", f.holy, [20, 60], "смен", "{n} смен в шаббат и праздники"),
+    tiers("tor", "⚡", "Торанут-мастер", f.tor, [10, 30], "торанутов", "{n} торанутов"),
+    tiers("long", "💪", "Двенашка", f.long12, [50, 150], "смен", "{n} смен по 12 часов"),
+    tiers("hours", "⏱", "Часы в деле", Math.round(f.hours), [1000, 3000, 6000], "ч", "{n} часов работы"),
+    [{ id: "iron", ico: "🦾", name: "Железный человек", desc: "месяц на 240 часов", val: maxH >= 240 ? 1 : 0, goal: 1, unit: "", note: "лучший месяц: " + maxH + " ч" }],
+    [{ id: "exact", ico: "🎯", name: "В яблочко", desc: "нетто совпало с листком до 5 ₪", val: exact ? 1 : 0, goal: 1, unit: "", note: exact ? exact + " раз" : "" }],
+    [{ id: "friend", ico: "🤝", name: "Привёл друга", desc: "вознаграждение за работника", val: ref > 0 ? 1 : 0, goal: 1, unit: "" }],
+    [{ id: "year", ico: "📅", name: "Год в деле", desc: "12 месяцев в приложении", val: rows.length, goal: 12, unit: "мес." }],
+    [{ id: "record", ico: "💰", name: "Рекордный месяц", desc: "самый денежный месяц", val: best ? 1 : 0, goal: 1, unit: "", note: best ? MONTHS_RU[best.m] + " " + best.y + " — " + fmt(best.net) + " ₪" : "", money: true }]
+  ).map(a => Object.assign(a, { done: a.val >= a.goal }));
+}
+// новая награда → всплывающее сообщение (один раз)
+function checkNewAwards() {
+  let seen = []; try { seen = JSON.parse(localStorage.getItem("salary_awards") || "[]"); } catch (e) {}
+  const now = achievements().filter(a => a.done).map(a => a.id);
+  const fresh = now.filter(id => seen.indexOf(id) < 0);
+  try { localStorage.setItem("salary_awards", JSON.stringify(now)); } catch (e) {}
+  if (!seen.length) return; // первый запуск — не засыпаем всем сразу
+  const a = achievements().find(x => x.id === fresh[0]);
+  if (a) toast(a.ico + " Новая награда: " + a.name);
+}
+function toast(text) {
+  const t = el("div", { class:"toast", text }); document.body.appendChild(t);
+  setTimeout(() => t.classList.add("show"), 30); setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 400); }, 3500);
+}
+function renderAwards(w) {
+  const list = achievements(), done = list.filter(a => a.done).length;
+  const head = statCard("Награды: " + done + " из " + list.length, "Считаются отработанные смены до сегодняшнего дня.");
+  w.appendChild(head);
+  const grid = el("div", { class:"aw-grid" });
+  list.forEach(a => {
+    const c = el("div", { class:"aw" + (a.done ? " done" : "") });
+    c.appendChild(el("div", { class:"aw-ico", text: a.ico }));
+    c.appendChild(el("div", { class:"aw-name", text: a.name }));
+    c.appendChild(el("div", { class:"aw-desc", text: a.desc }));
+    if (!a.done && a.goal > 1) {
+      const bar = el("div", { class:"aw-bar" }); bar.appendChild(el("div", { style:"width:" + Math.min(100, Math.round(a.val / a.goal * 100)) + "%" }));
+      c.appendChild(bar); c.appendChild(el("div", { class:"aw-desc", text: a.val + " / " + a.goal + " " + a.unit }));
+    } else if (a.note) c.appendChild(el("div", { class:"aw-desc" + (a.money ? " money" : ""), text: a.note }));
+    grid.appendChild(c);
+  });
+  w.appendChild(grid);
+}
+
+// ── Итоги года (истории, как в Spotify Wrapped) ──
+function wrappedYear() { const n = new Date(); return n.getMonth() === 0 ? n.getFullYear() - 1 : n.getFullYear(); }
+function wrappedSlides(Y) {
+  const f = shiftFacts(Y), rows = allMonths().filter(r => r.y === Y);
+  const net = rows.reduce((a, r) => a + r.net, 0), best = rows.reduce((a, r) => !a || r.net > a.net ? r : a, null);
+  const prem = rows.reduce((a, r) => a + (r.prem || 0), 0), b167 = rows.reduce((a, r) => a + (r.hb || 0) + (r.ref || 0), 0);
+  const fav = [["ночи", f.nights], ["утро", f.mornings], ["дни", f.days]].sort((a, b) => b[1] - a[1])[0];
+  const won = achievements().filter(a => a.done);
+  return [
+    { bg: "linear-gradient(160deg,#1d4ed8,#312e81)", ico: "🎁", big: String(Y), cap: "Твой год в сменах. Нажимай справа — дальше, слева — назад." },
+    { bg: "linear-gradient(160deg,#0e7490,#1e3a8a)", ico: "⏱", big: fmt(f.hours) + " ч", cap: "отработано за год — это " + (f.hours / 24).toFixed(0) + " полных суток без перерыва" },
+    { bg: "linear-gradient(160deg,#c2410c,#7c2d12)", ico: "📅", big: f.total + " смен", cap: "утро — " + f.mornings + ", день — " + f.days + ", ночь — " + f.nights + ". Чаще всего: " + fav[0] },
+    { bg: "linear-gradient(160deg,#312e81,#0f172a)", ico: "🌙", big: f.nights + " ночей", cap: f.nights ? "пока все спали, ты работал. " + (f.nights * 8) + "+ часов в ночи" : "ни одной ночной — повезло!" },
+    { bg: "linear-gradient(160deg,#a16207,#713f12)", ico: "✡️", big: f.holy + " смен", cap: "в шаббат и праздники — за двойную оплату" + (f.tor ? ", из них торанутов: " + f.tor : "") },
+    { bg: "linear-gradient(160deg,#b91c1c,#7f1d1d)", ico: "🔥", big: f.streak + " дней", cap: "самая длинная серия смен подряд" },
+    { bg: "linear-gradient(160deg,#047857,#064e3b)", ico: "💰", big: fmt(net) + " ₪", cap: "на руки за " + rows.length + " мес." + (best ? " Лучший месяц — " + MONTHS_RU[best.m].toLowerCase() + ": " + fmt(best.net) + " ₪" : ""), money: true },
+    { bg: "linear-gradient(160deg,#6d28d9,#4c1d95)", ico: "⭐", big: fmt(prem + b167) + " ₪", cap: "премии и бонусы: премия 141 — " + fmt(prem) + " ₪, бонус 167 — " + fmt(b167) + " ₪", money: true },
+    { bg: "linear-gradient(160deg,#be185d,#831843)", ico: "🏆", big: won.length + " наград", cap: won.slice(0, 8).map(a => a.ico).join(" ") + "\nСпасибо за год! Поделись итогами с коллегами.", share: true }
+  ];
+}
+function wrappedText(Y) {
+  const f = shiftFacts(Y), rows = allMonths().filter(r => r.y === Y);
+  const t = ["Мои итоги " + Y + " 🎁", "⏱ " + fmt(f.hours) + " часов, " + f.total + " смен", "🌙 ночей: " + f.nights + ", ✡️ шаббатов и праздников: " + f.holy, "🔥 рекорд: " + f.streak + " смен подряд", "🏆 наград: " + achievements().filter(a => a.done).length];
+  t.push("Считаю в приложении «Зарплата»: https://shakhovalexey.github.io/salary/");
+  return t.join("\n");
+}
+function shareWrapped(Y) {
+  const txt = wrappedText(Y);
+  if (IN_APP && window.Android && window.Android.shareText) { window.Android.shareText("Итоги " + Y, txt); return; }
+  if (navigator.share) { navigator.share({ text: txt }).catch(() => {}); return; }
+  try { navigator.clipboard.writeText(txt); alert("Текст итогов скопирован — вставь его в WhatsApp."); } catch (e) { alert(txt); }
+}
+function openWrapped(Y) {
+  Y = Y || wrappedYear(); track("wrapped/open", true);
+  const slides = wrappedSlides(Y); let i = 0;
+  const ov = el("div", { class:"wr" });
+  const draw = () => {
+    ov.innerHTML = ""; const sl = slides[i]; ov.style.background = sl.bg;
+    const bars = el("div", { class:"wr-bars" });
+    slides.forEach((_, j) => { const b = el("div", { class:"wr-bar" }); b.appendChild(el("div", { style:"width:" + (j < i ? 100 : j === i ? 100 : 0) + "%" + (j === i ? ";animation:wrfill .5s" : "") })); bars.appendChild(b); });
+    ov.appendChild(bars);
+    const x = el("button", { class:"wr-x", text:"✕" }); x.addEventListener("click", (e) => { e.stopPropagation(); ov.remove(); }); ov.appendChild(x);
+    const body = el("div", { class:"wr-body" });
+    body.appendChild(el("div", { class:"wr-ico", text: sl.ico }));
+    body.appendChild(el("div", { class:"wr-big" + (sl.money ? " money" : ""), text: sl.big }));
+    body.appendChild(el("div", { class:"wr-cap" + (sl.money ? " money" : ""), text: sl.cap }));
+    if (sl.share) { const sb = el("button", { class:"wr-share", text:"Поделиться итогами" }); sb.addEventListener("click", (e) => { e.stopPropagation(); track("wrapped/share", true); shareWrapped(Y); }); body.appendChild(sb); }
+    ov.appendChild(body);
+    if (i === slides.length - 1) confetti();
+  };
+  ov.addEventListener("click", (e) => { const left = e.clientX < window.innerWidth * 0.33; i = Math.max(0, Math.min(slides.length - 1, i + (left ? -1 : 1))); draw(); });
+  document.body.appendChild(ov); draw();
+}
+function confetti() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cv = el("canvas", { class:"fx-canvas", style:"z-index:1001" }); document.body.appendChild(cv);
+  const c = cv.getContext("2d"); cv.width = innerWidth; cv.height = innerHeight;
+  const cols = ["#f5b400","#3987e5","#d95926","#199e70","#9085e9","#fff"];
+  const P = Array.from({ length: 120 }, () => ({ x: innerWidth / 2, y: innerHeight * 0.35, vx: (Math.random() - .5) * 12, vy: -Math.random() * 12 - 3, r: Math.random() * 6 + 3, c: cols[Math.floor(Math.random() * cols.length)], a: Math.random() * 6 }));
+  let t = 0; (function tick() { c.clearRect(0, 0, cv.width, cv.height); P.forEach(p => { p.vy += .3; p.x += p.vx; p.y += p.vy; p.a += .2; c.save(); c.translate(p.x, p.y); c.rotate(p.a); c.fillStyle = p.c; c.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); c.restore(); }); if (++t < 150) requestAnimationFrame(tick); else cv.remove(); })();
+}
+
+// ── Праздничное оформление: Ханука — свечи в шапке, Новый год — снег ──
+const fxOn = () => { try { return localStorage.getItem("salary_fx") !== "off"; } catch (e) { return true; } };
+function hanukkahNight(dt) { const ob = OBSERVANCES[dkey(dt.getFullYear(), dt.getMonth(), dt.getDate())] || ""; const m = ob.match(/^Ханука (\d)/); return m ? +m[1] : 0; }
+function isNewYearTime(dt) { const m = dt.getMonth(), d = dt.getDate(); return (m === 11 && d >= 20) || (m === 0 && d <= 7); }
+function menorah(n) {
+  const w = el("div", { class:"menorah", title: "Ханука, " + n + "-я свеча" });
+  for (let i = 0; i < 9; i++) {
+    const c = el("span", { class:"candle" + (i === 4 ? " shamash" : "") });
+    // зажигаем справа налево: свечи 8..5 и 3..0 по порядку ночей
+    const order = [8, 7, 6, 5, 3, 2, 1, 0];
+    if (i === 4 || order.slice(0, n).indexOf(i) >= 0) c.classList.add("lit");
+    w.appendChild(c);
+  }
+  return w;
+}
+let snowRunning = false;
+function startSnow() {
+  if (snowRunning || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  snowRunning = true;
+  const cv = el("canvas", { class:"fx-canvas" }); document.body.appendChild(cv);
+  const c = cv.getContext("2d"); const fit = () => { cv.width = innerWidth; cv.height = innerHeight; }; fit(); addEventListener("resize", fit);
+  const F = Array.from({ length: 45 }, () => ({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: Math.random() * 2.2 + .8, s: Math.random() * .6 + .3, w: Math.random() * 6 }));
+  (function tick() {
+    if (!fxOn()) { cv.remove(); snowRunning = false; return; }
+    c.clearRect(0, 0, cv.width, cv.height); c.fillStyle = "rgba(255,255,255,.8)";
+    F.forEach(p => { p.y += p.s; p.w += .01; p.x += Math.sin(p.w) * .3; if (p.y > cv.height) { p.y = -4; p.x = Math.random() * cv.width; } c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill(); });
+    requestAnimationFrame(tick);
+  })();
+}
+
 function renderStats() {
   const w = el("div", { class:"summary-padding" });
   const rows = allMonths();
@@ -1095,12 +1299,16 @@ function renderStats() {
 
   // переключатель Месяц / Год
   const seg = el("div", { class:"seg" });
-  [["month","По месяцу"],["year","По годам"]].forEach(([k, t]) => {
+  [["month","По месяцу"],["year","По годам"],["awards","🏆 Награды"]].forEach(([k, t]) => {
     const b = el("button", { class:"seg-btn" + (mode === k ? " on" : ""), text: t });
     b.addEventListener("click", () => { state.statsMode = k; render(); track("stats/" + k, true); });
     seg.appendChild(b);
   });
   w.appendChild(seg);
+  const wb = el("button", { class:"wr-open", text:"🎁 Итоги " + wrappedYear() + " года — посмотреть" });
+  wb.addEventListener("click", () => openWrapped());
+  w.appendChild(wb);
+  if (mode === "awards") { renderAwards(w); return w; }
 
   const full = (r) => r.hours >= 150;
   const METRICS = [
@@ -1259,6 +1467,7 @@ function render() {
   // ── HEADER ──
   const header = el("div", { class:"header" });
   if (IS_BETA) header.appendChild(el("div", { class:"beta-badge", text:"БЕТА" }));
+  if (fxOn()) { const hn = hanukkahNight(new Date()); if (hn) header.appendChild(menorah(hn)); }
   const headerTop = el("div", { class:"header-top" });
   headerTop.appendChild(el("button", { class:"nav-btn", text:"‹", onclick: () => changeMonth(-1) }));
   const titleBox = el("div", { class:"month-title" });
@@ -1375,6 +1584,7 @@ function render() {
       grid.appendChild(cell);
     }
     app.appendChild(grid);
+    { const n = new Date(); if ((n.getMonth() === 11 && n.getDate() >= 15) || n.getMonth() === 0) { const bn = el("button", { class:"wr-open", style:"margin:12px 0 0", text:"🎁 Твои итоги " + wrappedYear() + " года готовы — посмотреть" }); bn.addEventListener("click", () => openWrapped()); app.appendChild(bn); } }
 
     const lg = el("div", { class:"legend2" });
     [["#ea580c","Утро"],["#2563eb","День"],["#3730a3","Ночь"],["#1e293b","Выходной"]].forEach(p => {
@@ -1776,6 +1986,7 @@ function render() {
           ["forecast", "Прогноз «если 240 ч»", "12 месяцев вперёд", ICONS.trend],
           ["taxyear", "Годовой прогноз налога", "по введённым месяцам", ICONS.doc]]],
         ["Прочее", [
+          ["fx", "Праздничное оформление", fxOn() ? "включено — свечи на Хануку, снег на Новый год" : "выключено", ICONS.eye],
           ["rateApp", "Оценить приложение", tm.rated ? "твоя оценка: " + "★".repeat(tm.rated) : "звёзды от 1 до 5", ICONS.target],
           ["telemetry", "Анонимная статистика", tm.consent === true ? "включена — помогает улучшать приложение" : "выключена", ICONS.trend],
           ...(IS_BETA ? [["betaSync", "Взять данные из основной версии", "заменить данные беты свежей копией", ICONS.save], ["toMain", "Вернуться в основную версию", "то, чем пользуются все", ICONS.compass]] : []),
@@ -1794,6 +2005,7 @@ function render() {
           row.addEventListener("click", () => {
             if (key === "steps") { pasteFromSteps(); return; }
             if (key === "rateApp") { showRating(); return; }
+            if (key === "fx") { try { localStorage.setItem("salary_fx", fxOn() ? "off" : "on"); } catch (e) {} if (fxOn() && isNewYearTime(new Date())) startSnow(); render(); return; }
             if (key === "toBeta") { location.href = "beta/"; return; }
             if (key === "toMain") { location.href = "../"; return; }
             if (key === "betaSync") { if (confirm("Заменить данные бета-версии копией из основной? Изменения, сделанные в бете, пропадут.")) { try { localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY) || "{}"); } catch (e) {} location.reload(); } return; }
@@ -2346,7 +2558,7 @@ function wxShift(y, m, d, type) {
 const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "40.1";
+const APP_VERSION = "41";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
@@ -2925,6 +3137,8 @@ if (state.view === "summary") state.view = "salary";
 migratePremiums();
 render();
 wxLoad(); setInterval(wxLoad, 15 * 60e3);
+if (fxOn() && isNewYearTime(new Date())) startSnow();
+setTimeout(checkNewAwards, 1500);
 if (tm.consent === undefined) setTimeout(() => { if (!state.showWizard && !document.querySelector(".modal-overlay")) showConsent(); }, 2500);
 else tmStart();
 if (IN_APP) setTimeout(syncApp, 500);
