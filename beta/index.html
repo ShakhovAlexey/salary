@@ -1814,8 +1814,12 @@ function render() {
       const hidden = el("div", { style:"display:none" });
       [find("Загрузить табели и листки PDF"), find("Прочее")].forEach(c => { if (c) hidden.appendChild(c); });
       settingsWrap.appendChild(hidden);
-      const ver = el("div", { class:"hint", style:"text-align:center;margin-top:16px;padding:8px", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") });
-      ver.addEventListener("click", () => { ver.taps = (ver.taps || 0) + 1; if (ver.taps >= 5 && !isTester()) { try { localStorage.setItem("salary_tester", "1"); } catch (e) {} alert("Режим тестировщика включён: в Настройках → «Прочее» появилась «Тестовая версия (БЕТА)»."); render(); } });
+      const ver = el("button", { class:"hint", style:"display:block;width:100%;background:none;border:none;text-align:center;margin-top:16px;padding:14px 8px;touch-action:manipulation;-webkit-tap-highlight-color:transparent", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") });
+      ver.addEventListener("click", () => {
+        const now = Date.now(); window.__vt = (window.__vt || []).filter(t => now - t < 4000); window.__vt.push(now);
+        if (window.__vt.length >= 5 && !isTester()) { window.__vt = []; try { localStorage.setItem("salary_tester", "1"); } catch (e) {} state.testerJustOn = true; render(); }
+      });
+      if (state.testerJustOn) settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;color:#34d399", text:"✅ Режим тестировщика включён — смотри «Прочее» → «Тестовая версия (БЕТА)»" }));
       settingsWrap.appendChild(ver);
     }
     app.appendChild(state.view === "salary" ? salaryWrap : settingsWrap);
@@ -2342,7 +2346,7 @@ function wxShift(y, m, d, type) {
 const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "40";
+const APP_VERSION = "40.1";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
