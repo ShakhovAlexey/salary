@@ -322,7 +322,12 @@ const PENSION_CREDIT_RATE = 0.35;     // зачёт по ст. 45א с взно�
 const IS_BETA = /\/beta\//.test(location.pathname);
 const MAIN_KEY = "salary_calc_v1";
 const STORAGE_KEY = IS_BETA ? "salary_calc_beta" : MAIN_KEY;
-if (IS_BETA) { try { if (!localStorage.getItem(STORAGE_KEY) && localStorage.getItem(MAIN_KEY)) localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY)); } catch (e) {} }
+// бета берёт данные основной, если своих смен ещё нет
+if (IS_BETA) { try {
+  const nShifts = (k) => { try { return Object.keys((JSON.parse(localStorage.getItem(k)) || {}).shifts || {}).length; } catch (e) { return 0; } };
+  if (nShifts(MAIN_KEY) > 0 && nShifts(STORAGE_KEY) === 0) localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY));
+} catch (e) {} }
+const isTester = () => { try { return IS_BETA || localStorage.getItem("salary_tester") === "1"; } catch (e) { return IS_BETA; } };
 
 // Ступени подоходного налога 2026 (трудовой доход): [верхняя граница, ставка]
 const BRACKETS_MONTH = [[7010,.10],[10060,.14],[19000,.20],[25100,.31],[46690,.35],[Infinity,.47]];
@@ -1773,7 +1778,8 @@ function render() {
         ["Прочее", [
           ["rateApp", "Оценить приложение", tm.rated ? "твоя оценка: " + "★".repeat(tm.rated) : "звёзды от 1 до 5", ICONS.target],
           ["telemetry", "Анонимная статистика", tm.consent === true ? "включена — помогает улучшать приложение" : "выключена", ICONS.trend],
-          ...(IS_BETA ? [["betaSync", "Взять данные из основной версии", "заменить данные беты свежей копией", ICONS.save]] : []),
+          ...(IS_BETA ? [["betaSync", "Взять данные из основной версии", "заменить данные беты свежей копией", ICONS.save], ["toMain", "Вернуться в основную версию", "то, чем пользуются все", ICONS.compass]] : []),
+          ...(!IS_BETA && isTester() ? [["toBeta", "Тестовая версия (БЕТА)", "новое до выпуска, данные копируются", ICONS.bolt]] : []),
           ["wizard", "Мастер настройки", "ставка, баллы, город, пенсия", ICONS.compass],
           ["reset", "Сбросить все данные", "удалить смены и настройки", ICONS.trash]]]
       ];
@@ -1788,6 +1794,8 @@ function render() {
           row.addEventListener("click", () => {
             if (key === "steps") { pasteFromSteps(); return; }
             if (key === "rateApp") { showRating(); return; }
+            if (key === "toBeta") { location.href = "beta/"; return; }
+            if (key === "toMain") { location.href = "../"; return; }
             if (key === "betaSync") { if (confirm("Заменить данные бета-версии копией из основной? Изменения, сделанные в бете, пропадут.")) { try { localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY) || "{}"); } catch (e) {} location.reload(); } return; }
             if (key === "telemetry") { if (tm.consent === true) { if (confirm("Выключить анонимную статистику?")) { tm.consent = false; tmSave(); render(); } } else showConsent(); return; }
             if (key === "stepsOut") { sendScheduleToSteps(); return; }
@@ -1806,7 +1814,9 @@ function render() {
       const hidden = el("div", { style:"display:none" });
       [find("Загрузить табели и листки PDF"), find("Прочее")].forEach(c => { if (c) hidden.appendChild(c); });
       settingsWrap.appendChild(hidden);
-      settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;margin-top:16px", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") }));
+      const ver = el("div", { class:"hint", style:"text-align:center;margin-top:16px;padding:8px", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") });
+      ver.addEventListener("click", () => { ver.taps = (ver.taps || 0) + 1; if (ver.taps >= 5 && !isTester()) { try { localStorage.setItem("salary_tester", "1"); } catch (e) {} alert("Режим тестировщика включён: в Настройках → «Прочее» появилась «Тестовая версия (БЕТА)»."); render(); } });
+      settingsWrap.appendChild(ver);
     }
     app.appendChild(state.view === "salary" ? salaryWrap : settingsWrap);
   }
