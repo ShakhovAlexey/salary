@@ -300,6 +300,7 @@
   .hbar-fill { height:100%; border-radius:7px; }
   .hbar-val { font-variant-numeric:tabular-nums; font-weight:700; }
   body.hide-money .money { filter:blur(7px); }
+  .beta-badge { position:fixed; top:8px; left:8px; z-index:60; background:#d95926; color:#fff; font-size:11px; font-weight:800; letter-spacing:.5px; padding:3px 8px; border-radius:6px; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -315,7 +316,11 @@ const DEFAULT_KEHESH_PCT  = 2.5;      // керен иштальмут, %
 const NOF_HAGALIL_RATE = 0.12;        // скидка жителей Ноф-ха-Галиль (пресет)
 const NOF_HAGALIL_CEILING_YEAR = 226560; // годовой потолок дохода для скидки (пресет)
 const PENSION_CREDIT_RATE = 0.35;     // зачёт по ст. 45א с взносов работника
-const STORAGE_KEY = "salary_calc_v1";
+// Бета-версия живёт в /salary/beta/: свои данные (копия основных), метка «БЕТА»
+const IS_BETA = /\/beta\//.test(location.pathname);
+const MAIN_KEY = "salary_calc_v1";
+const STORAGE_KEY = IS_BETA ? "salary_calc_beta" : MAIN_KEY;
+if (IS_BETA) { try { if (!localStorage.getItem(STORAGE_KEY) && localStorage.getItem(MAIN_KEY)) localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY)); } catch (e) {} }
 
 // Ступени подоходного налога 2026 (трудовой доход): [верхняя граница, ставка]
 const BRACKETS_MONTH = [[7010,.10],[10060,.14],[19000,.20],[25100,.31],[46690,.35],[Infinity,.47]];
@@ -1246,6 +1251,7 @@ function render() {
 
   // ── HEADER ──
   const header = el("div", { class:"header" });
+  if (IS_BETA) header.appendChild(el("div", { class:"beta-badge", text:"БЕТА" }));
   const headerTop = el("div", { class:"header-top" });
   headerTop.appendChild(el("button", { class:"nav-btn", text:"‹", onclick: () => changeMonth(-1) }));
   const titleBox = el("div", { class:"month-title" });
@@ -1715,7 +1721,7 @@ function render() {
       }
     }});
     misc.appendChild(resetBtn);
-    misc.appendChild(el("div", { class:"hint", style:"text-align:center", text:"версия приложения: 38" }));
+    misc.appendChild(el("div", { class:"hint", style:"text-align:center", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") }));
 
     // Настройки: список разделов → отдельная страница для каждого
     const cards = [...settingsWrap.children];
@@ -1759,6 +1765,7 @@ function render() {
         ["Прочее", [
           ["rateApp", "Оценить приложение", tm.rated ? "твоя оценка: " + "★".repeat(tm.rated) : "звёзды от 1 до 5", ICONS.target],
           ["telemetry", "Анонимная статистика", tm.consent === true ? "включена — помогает улучшать приложение" : "выключена", ICONS.trend],
+          ...(IS_BETA ? [["betaSync", "Взять данные из основной версии", "заменить данные беты свежей копией", ICONS.save]] : []),
           ["wizard", "Мастер настройки", "ставка, баллы, город, пенсия", ICONS.compass],
           ["reset", "Сбросить все данные", "удалить смены и настройки", ICONS.trash]]]
       ];
@@ -1773,6 +1780,7 @@ function render() {
           row.addEventListener("click", () => {
             if (key === "steps") { pasteFromSteps(); return; }
             if (key === "rateApp") { showRating(); return; }
+            if (key === "betaSync") { if (confirm("Заменить данные бета-версии копией из основной? Изменения, сделанные в бете, пропадут.")) { try { localStorage.setItem(STORAGE_KEY, localStorage.getItem(MAIN_KEY) || "{}"); } catch (e) {} location.reload(); } return; }
             if (key === "telemetry") { if (tm.consent === true) { if (confirm("Выключить анонимную статистику?")) { tm.consent = false; tmSave(); render(); } } else showConsent(); return; }
             if (key === "stepsOut") { sendScheduleToSteps(); return; }
             if (key === "import") { const c = find("Загрузить табели и листки PDF"); const inp = c && c.querySelector("input[type=file]"); if (inp) inp.click(); return; }
@@ -1790,7 +1798,7 @@ function render() {
       const hidden = el("div", { style:"display:none" });
       [find("Загрузить табели и листки PDF"), find("Прочее")].forEach(c => { if (c) hidden.appendChild(c); });
       settingsWrap.appendChild(hidden);
-      settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;margin-top:16px", text:"версия приложения: 38" }));
+      settingsWrap.appendChild(el("div", { class:"hint", style:"text-align:center;margin-top:16px", text:"версия приложения: " + APP_VERSION + (IS_BETA ? " · БЕТА (тест)" : "") }));
     }
     app.appendChild(state.view === "salary" ? salaryWrap : settingsWrap);
   }
@@ -1805,7 +1813,7 @@ function render() {
       const c = el("div", { class:"settings-card" });
       c.appendChild(el("div", { class:"title", text:"Громкий будильник на каждую смену" }));
       c.appendChild(el("div", { class:"hint", style:"font-size:13px;margin-bottom:12px", text:"В браузере телефон не разрешает ставить будильники. Они работают в Android-приложении «Зарплата»: сами ставятся на все смены, звонят поверх блокировки, есть виджет на главный экран." }));
-      const dl = el("a", { class:"primary-btn", href:"Zarplata.apk", download:"Zarplata.apk", text:"Скачать приложение (APK)" });
+      const dl = el("a", { class:"primary-btn", href: IS_BETA ? "../Zarplata.apk" : "Zarplata.apk", download:"Zarplata.apk", text:"Скачать приложение (APK)" });
       c.appendChild(dl);
       c.appendChild(el("div", { class:"hint", text:"После установки перенеси данные: Настройки → Резервная копия → «Скопировать данные», затем в приложении «Вставить данные»." }));
       w.appendChild(c);
@@ -2262,7 +2270,7 @@ function renderTimesheetCard() {
 const IN_APP = !!(window.Android && window.Android.isApp);
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "38";
+const APP_VERSION = "39";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
@@ -2285,7 +2293,7 @@ function tmSend(e) { try { if (window.goatcounter && window.goatcounter.count) w
 function track(ev, once) {
   if (tm.consent !== true) return;
   if (once) { if (tmOnce[ev]) return; tmOnce[ev] = 1; }
-  tmLoad(); tmSend(ev);
+  tmLoad(); tmSend((IS_BETA ? "beta/" : "") + ev);
 }
 function tmStart() {
   if (tm.consent !== true) return;
