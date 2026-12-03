@@ -57,6 +57,8 @@
   .cell2 .top { display:flex; justify-content:space-between; align-items:center; }
   .cell2 .n { font-size:17px; font-weight:800; line-height:1.1; }
   .cell2 .ic { font-size:10px; opacity:.9; }
+  .cell2 .wx { font-size:11px; font-weight:700; opacity:.95; white-space:nowrap; margin-top:1px; }
+  .wx-line { font-size:13px; color:#cbd5e1; background:#0f172a; border-radius:10px; padding:8px 10px; margin:-6px 0 12px; line-height:1.5; }
   .cell2 .sl { font-size:11px; font-weight:700; line-height:1.15; margin-top:1px; }
   .cell2 .am { font-size:10px; opacity:.85; }
   .cell2 .nt { margin-top:3px; font-size:10px; line-height:1.15; background:rgba(0,0,0,.3); border-radius:4px; padding:2px 3px; word-break:break-word;
@@ -1356,6 +1358,12 @@ function render() {
       } else {
         cell.appendChild(el("div", { class:"sl", text:"вых." }));
       }
+      if (WX_ON && wx) {
+        const ws = sh.type !== "off" && sh.type !== "vac" ? wxShift(state.year, state.month, d, sh.type) : null;
+        const wd = wxDay(state.year, state.month, d);
+        if (ws) cell.appendChild(el("div", { class:"wx", text: wxIcon(ws.a[1], ws.startH) + " " + ws.a[0] + "°" }));
+        else if (wd) cell.appendChild(el("div", { class:"wx", text: wxIcon(wd[2]) + " " + wd[1] + "°" }));
+      }
       if (hol) cell.appendChild(el("div", { class:"hol", text: "✡ " + hol }));
       else { const ob = OBSERVANCES[dkey(state.year, state.month, d)]; if (ob) cell.appendChild(el("div", { class:"obs", text: (ob.indexOf("Ханука") === 0 ? "🕎 " : "") + ob })); }
       if (note) cell.appendChild(el("div", { class:"nt", text: note }));
@@ -2269,8 +2277,62 @@ function renderTimesheetCard() {
 // ── Android-приложение (APK): будильник на смены и виджет ──
 const IN_APP = !!(window.Android && window.Android.isApp);
 
+
+// ── Погода (Open-Meteo, без ключа). Пока только в бете ──
+const WX_ON = IS_BETA;
+const WX_LOC = { lat: 32.7056, lon: 35.3108, name: "Ноф-ха-Галиль" };
+const WX_KEY = "salary_wx";
+let wx = (() => { try { return JSON.parse(localStorage.getItem(WX_KEY)) || null; } catch (e) { return null; } })();
+function wxIcon(code, hour) {
+  const night = hour !== undefined && (hour < 6 || hour >= 19);
+  if (code === 0) return night ? "🌙" : "☀️";
+  if (code <= 2) return night ? "🌙" : "🌤";
+  if (code === 3) return "☁️";
+  if (code === 45 || code === 48) return "🌫";
+  if (code >= 95) return "⛈";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "🌨";
+  if (code >= 80 || (code >= 51 && code <= 57)) return "🌦";
+  if (code >= 61) return "🌧";
+  return "☁️";
+}
+function wxLoad() {
+  if (!WX_ON) return;
+  if (wx && Date.now() - wx.t < 3600e3) return;
+  const u = "https://api.open-meteo.com/v1/forecast?latitude=" + WX_LOC.lat + "&longitude=" + WX_LOC.lon +
+    "&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+    "&timezone=Asia%2FJerusalem&past_days=1&forecast_days=16";
+  fetch(u).then(r => r.json()).then(j => {
+    if (!j.hourly || !j.daily) return;
+    const h = {}, dd = {};
+    j.hourly.time.forEach((t, i) => { h[t.slice(0, 13)] = [Math.round(j.hourly.temperature_2m[i]), j.hourly.weather_code[i], j.hourly.precipitation_probability[i]]; });
+    j.daily.time.forEach((t, i) => { dd[t] = [Math.round(j.daily.temperature_2m_min[i]), Math.round(j.daily.temperature_2m_max[i]), j.daily.weather_code[i], j.daily.precipitation_probability_max[i]]; });
+    wx = { t: Date.now(), h, d: dd };
+    try { localStorage.setItem(WX_KEY, JSON.stringify(wx)); } catch (e) {}
+    render();
+  }).catch(() => {});
+}
+const p2 = (n) => String(n).padStart(2, "0");
+const wxDate = (y, m, d) => y + "-" + p2(m + 1) + "-" + p2(d);
+// погода в конкретный час: [темп, код, % осадков]
+function wxAt(y, m, d, hour) {
+  if (!wx) return null;
+  const dt = new Date(y, m, d, Math.floor(hour));
+  return wx.h[wxDate(dt.getFullYear(), dt.getMonth(), dt.getDate()) + "T" + p2(dt.getHours())] || null;
+}
+function wxDay(y, m, d) { return wx ? wx.d[wxDate(y, m, d)] || null : null; }
+// для смены: начало и конец; для выходного — день целиком
+function wxShift(y, m, d, type) {
+  const sp = SHIFT_SPEC[baseType(type)];
+  if (!sp) return null;
+  const a = wxAt(y, m, d, sp.start), b = wxAt(y, m, d, sp.start + sp.hours);
+  if (!a) return null;
+  const endH = (sp.start + sp.hours) % 24;
+  return { a, b, startH: sp.start, endH };
+}
+const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
+
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "39";
+const APP_VERSION = "40";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
@@ -2610,6 +2672,16 @@ function renderDaySheet() {
   const sub = el("div", { class:"modal-sub", style:"cursor:pointer" , text: (t==="off" ? "Выходной" : SHIFT_TYPES[t].label.replace(/🌅|☀️|🌙|🔴/g,"").trim() + " · " + Math.round(r.total).toLocaleString() + " ₪" + (r.breakdown.length ? (state.showBreakdown ? "  ▲" : "  ▼ детали") : "")) });
   sub.addEventListener("click", () => { state.showBreakdown = !state.showBreakdown; render(); });
   m.appendChild(sub);
+  if (WX_ON && wx) {
+    const ws = t !== "off" && t !== "vac" ? wxShift(state.year, state.month, d, t) : null;
+    const wd = wxDay(state.year, state.month, d);
+    const rain = (p) => p >= 20 ? ", дождь " + p + "%" : "";
+    let txt = "";
+    if (ws) txt = "Погода на смену: " + hhmm(ws.startH) + " " + wxIcon(ws.a[1], ws.startH) + " " + ws.a[0] + "°" + rain(ws.a[2]) +
+      (ws.b ? " → " + hhmm(ws.endH) + " " + wxIcon(ws.b[1], ws.endH) + " " + ws.b[0] + "°" + rain(ws.b[2]) : "");
+    else if (wd) txt = "Погода: " + wxIcon(wd[2]) + " " + wd[0] + "…" + wd[1] + "°" + rain(wd[3]);
+    if (txt) m.appendChild(el("div", { class:"wx-line", text: txt + " · " + WX_LOC.name }));
+  }
   if (state.showBreakdown && t !== "off") {
     const box = el("div", { class:"breakdown-box", style:"margin:-8px 0 12px" });
     r.breakdown.forEach(b => { const row = el("div", { class:"breakdown-row" });
@@ -2838,6 +2910,7 @@ window.addEventListener("hashchange", function () { setTimeout(importFromSteps, 
 if (state.view === "summary") state.view = "salary";
 migratePremiums();
 render();
+wxLoad(); setInterval(wxLoad, 15 * 60e3);
 if (tm.consent === undefined) setTimeout(() => { if (!state.showWizard && !document.querySelector(".modal-overlay")) showConsent(); }, 2500);
 else tmStart();
 if (IN_APP) setTimeout(syncApp, 500);
