@@ -544,6 +544,7 @@ function loadSaved() {
 }
 function saveData() {
   if (IN_APP) { clearTimeout(saveData.t); saveData.t = setTimeout(syncApp, 600); }
+  if (typeof tgSchedule === "function") tgSchedule();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       year: state.year, month: state.month, shifts: state.shifts,
@@ -1109,6 +1110,90 @@ function section(key, title, sub, build) {
   return c;
 }
 
+
+// ══════════ Telegram: изменения графика уходят выбранному человеку через своего бота ══════════
+const TG_KEY = "salary_tg", TG_SNAP = IS_BETA ? "salary_tg_snap_beta" : "salary_tg_snap";
+const tg = (() => { try { return JSON.parse(localStorage.getItem(TG_KEY)) || {}; } catch (e) { return {}; } })();
+const tgSave = () => { try { localStorage.setItem(TG_KEY, JSON.stringify(tg)); } catch (e) {} };
+const tgReady = () => !!(tg.token && tg.chatId);
+const WD_RU = ["Вс","Пн","Вт","Ср","Чт","Пт","Сб"];
+function tgShiftLabel(t) {
+  if (!t || t === "off") return "выходной";
+  if (t === "vac") return "отпуск";
+  const sp = SHIFT_SPEC[baseType(t)]; if (!sp) return t;
+  const base = baseType(t), nm = base.indexOf("morning") === 0 ? "Утро" : base.indexOf("day") === 0 ? "День" : "Ночь";
+  return (t.indexOf("tor_") === 0 ? "⚡ торанут, " : "") + nm + " " + sp.hours + "ч (" + hhmm(sp.start % 24) + "–" + hhmm((sp.start + sp.hours) % 24) + ")";
+}
+const todayKey = () => { const n = new Date(); return dkey(n.getFullYear(), n.getMonth(), n.getDate()); };
+// график с сегодняшнего дня: { "2026-12-05": "night8", ... } (выходные не храним)
+function futureSchedule() { const t = todayKey(), o = {}; Object.keys(state.shifts).forEach(k => { const v = state.shifts[k].type; if (k >= t && v && v !== "off") o[k] = v; }); return o; }
+function tgSnapGet() { try { return JSON.parse(localStorage.getItem(TG_SNAP)) || null; } catch (e) { return null; } }
+function tgSnapSet(o) { try { localStorage.setItem(TG_SNAP, JSON.stringify(o)); } catch (e) {} }
+function dayTitle(k) { const y = +k.slice(0, 4), m = +k.slice(5, 7) - 1, d = +k.slice(8, 10); return WD_RU[new Date(y, m, d).getDay()] + " " + p2(d) + "." + p2(m + 1); }
+function tgApi(method, body) {
+  // форма вместо JSON — «простой» запрос без предварительной CORS-проверки, работает из браузера и из APK
+  return fetch("https://api.telegram.org/bot" + tg.token + "/" + method, { method: "POST", body: new URLSearchParams(body || {}) })
+    .then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.description || "ошибка Telegram"); return j.result; });
+}
+const tgSend = (text) => tgApi("sendMessage", { chat_id: tg.chatId, text });
+// сравнить с последним отправленным и отправить изменения (через 20 с после последней правки — чтобы собрать пачку)
+function tgDiffText() {
+  const old = tgSnapGet() || {}, cur = futureSchedule(), t = todayKey();
+  const keys = [...new Set(Object.keys(old).concat(Object.keys(cur)))].filter(k => k >= t && (old[k] || "off") !== (cur[k] || "off")).sort();
+  if (!keys.length) return null;
+  const who = tg.sign ? tg.sign + ": " : "";
+  const lines = keys.slice(0, 40).map(k => dayTitle(k) + " — " + tgShiftLabel(cur[k]) + (old[k] || cur[k] ? "  (было: " + tgShiftLabel(old[k]) + ")" : ""));
+  if (keys.length > 40) lines.push("…и ещё " + (keys.length - 40) + " дн.");
+  return "📅 " + who + "изменения в графике\n\n" + lines.join("\n");
+}
+function tgFlush() {
+  if (!tgReady() || tg.auto === false) return;
+  if (!tgSnapGet()) { tgSnapSet(futureSchedule()); return; } // первый запуск — запоминаем, ничего не шлём
+  const txt = tgDiffText(); if (!txt) return;
+  const snap = futureSchedule();
+  tgSend(txt).then(() => { tgSnapSet(snap); toast("📨 Изменения графика отправлены в Telegram"); track("tg/sent", true); })
+    .catch(() => { /* нет сети — отправится при следующей правке или запуске */ });
+}
+function tgSchedule() { if (!tgReady() || tg.auto === false) return; clearTimeout(tgSchedule.t); tgSchedule.t = setTimeout(tgFlush, 20000); }
+function tgMonthText(y, m) {
+  const n = new Date(y, m + 1, 0).getDate(), lines = [];
+  for (let d = 1; d <= n; d++) { const k = dkey(y, m, d), t = (state.shifts[k] || {}).type; if (t && t !== "off") lines.push(dayTitle(k) + " — " + tgShiftLabel(t)); }
+  return "🗓 " + (tg.sign ? tg.sign + ": " : "") + "график на " + MONTHS_RU[m].toLowerCase() + " " + y + "\n\n" + (lines.join("\n") || "смен нет");
+}
+function renderTgPage() {
+  const w = el("div");
+  const card = el("div", { class:"settings-card" });
+  card.appendChild(el("div", { class:"hint", style:"line-height:1.55;margin-bottom:10px", text: "Когда меняешь смены в календаре, приложение само отправит изменения в Telegram выбранному человеку: «Пт 12.12 — Ночь 8ч (22:00–06:00) (было: выходной)». Отправляются только сегодняшний и будущие дни, суммы не отправляются." }));
+  const steps = el("div", { class:"hint", style:"line-height:1.6;margin-bottom:12px;white-space:pre-line", text:
+    "Настройка один раз:\n1. В Telegram открой @BotFather → /newbot → придумай имя. Он пришлёт токен — длинную строку с двоеточием.\n2. Вставь токен ниже.\n3. Человек, которому слать, открывает твоего бота и нажимает «Старт» (или пишет ему любое сообщение).\n4. Нажми «Найти получателя» и выбери его." });
+  card.appendChild(steps);
+  const f = (label, val, ph, onv, type) => { card.appendChild(el("div", { class:"field-label", text: label })); const i = el("input", { type: type || "text", class:"premium-input", style:"width:100%;text-align:left", value: val || "", placeholder: ph }); i.addEventListener("change", () => onv(i.value.trim())); card.appendChild(i); return i; };
+  f("Токен бота", tg.token, "123456789:AA…", v => { tg.token = v; tgSave(); });
+  f("Подпись в сообщениях (необязательно)", tg.sign, "например: Алексей", v => { tg.sign = v; tgSave(); });
+  card.appendChild(el("div", { class:"field-label", text:"Получатель" }));
+  card.appendChild(el("div", { style:"font-weight:700;margin-bottom:8px", text: tg.chatId ? "✅ " + (tg.chatName || tg.chatId) : "ещё не выбран" }));
+  const btn = (t, fn, primary) => { const b = el("button", { class:"toggle-btn", style:"justify-content:center;width:100%;margin-top:8px" + (primary ? ";background:var(--accent-bg);color:#fff" : ""), text: t }); b.addEventListener("click", fn); card.appendChild(b); return b; };
+  btn("🔎 Найти получателя", () => {
+    if (!tg.token) { alert("Сначала вставь токен бота."); return; }
+    tgApi("getUpdates", {}).then(res => {
+      const chats = {}; res.forEach(u => { const c = (u.message || u.my_chat_member || {}).chat; if (c) chats[c.id] = [c.first_name, c.last_name, c.username ? "@" + c.username : "", c.title].filter(Boolean).join(" "); });
+      const ids = Object.keys(chats);
+      if (!ids.length) { alert("Пока никто не написал боту. Пусть получатель откроет бота и нажмёт «Старт», потом нажми ещё раз."); return; }
+      const pick = ids.length === 1 ? ids[0] : ids[(parseInt(prompt("Кому отправлять?\n" + ids.map((id, i) => (i + 1) + ". " + chats[id]).join("\n") + "\n\nВпиши номер:"), 10) || 0) - 1];
+      if (!pick) return;
+      tg.chatId = pick; tg.chatName = chats[pick]; tgSave(); tgSnapSet(futureSchedule()); render();
+      tgSend("✅ Подключено. Сюда будут приходить изменения графика" + (tg.sign ? " (" + tg.sign + ")" : "") + ".").catch(e => alert("Не отправилось: " + e.message));
+    }).catch(e => alert("Telegram ответил ошибкой: " + e.message + "\nПроверь токен."));
+  }, true);
+  if (tgReady()) {
+    const auto = btn(tg.auto === false ? "Автоотправка: выключена — включить" : "Автоотправка: включена — выключить", () => { tg.auto = tg.auto === false; tgSave(); if (tg.auto) tgSnapSet(futureSchedule()); render(); });
+    btn("📤 Отправить график на " + MONTHS_RU[state.month].toLowerCase(), () => tgSend(tgMonthText(state.year, state.month)).then(() => toast("📨 График отправлен")).catch(e => alert("Не отправилось: " + e.message)));
+    btn("Отключить получателя", () => { if (confirm("Перестать отправлять в Telegram?")) { delete tg.chatId; delete tg.chatName; tgSave(); render(); } });
+  }
+  w.appendChild(card);
+  return w;
+}
+
 // ══════════ Награды, итоги года, праздничное оформление ══════════
 const isWorkType = (t) => t && t !== "off" && t !== "vac";
 // все отработанные смены до сегодняшнего дня включительно: [{y,m,d,date,type,base}]
@@ -1481,7 +1566,7 @@ function render() {
   if (state.view === "settings" && state.settingsPage) {
     const back = headerTop.querySelector(".nav-btn");
     back.style.visibility = "visible"; back.onclick = (e) => { e.stopPropagation(); state.settingsPage = null; render(); window.scrollTo(0, 0); };
-    const PT = { backup:"Резервная копия", rate:"Ставка в час", tax:"Налоги и пенсия", hours:"Часы, бонус и праздники", tor:"Надбавка торануты", goal:"Цель на месяц", forecast:"Прогноз «если 240 ч»", taxyear:"Годовой прогноз налога" };
+    const PT = { tg:"Telegram", backup:"Резервная копия", rate:"Ставка в час", tax:"Налоги и пенсия", hours:"Часы, бонус и праздники", tor:"Надбавка торануты", goal:"Цель на месяц", forecast:"Прогноз «если 240 ч»", taxyear:"Годовой прогноз налога" };
     titleBox.querySelector(".name").textContent = PT[state.settingsPage] || "Настройки";
   }
   header.appendChild(headerTop);
@@ -1965,7 +2050,8 @@ function render() {
     };
     settingsWrap.innerHTML = "";
     const pg = state.settingsPage;
-    if (pg && PAGES[pg]) {
+    if (pg === "tg") { settingsWrap.appendChild(renderTgPage()); }
+    else if (pg && PAGES[pg]) {
       const c = find(PAGES[pg][1]);
       if (c) { const t = c.querySelector(".title"); if (t && pg !== "forecast") t.remove(); settingsWrap.appendChild(c); }
     } else {
@@ -1975,7 +2061,8 @@ function render() {
           ["import", "Загрузить табели и листки (PDF)", "Смены из табеля, цифры из листка зарплаты", ICONS.file],
           ["stepsOut", "График → «Шаги»", "чтобы «Шаги» знали смены", ICONS.clock],
           ["steps", "Расхождения из «Шагов»", "факт по геолокации завода", ICONS.clock],
-          ["backup", "Резервная копия", "Сохранить или перенести данные", ICONS.save]]],
+          ["backup", "Резервная копия", "Сохранить или перенести данные", ICONS.save],
+          ["tg", "Изменения графика в Telegram", tgReady() ? "отправляю: " + (tg.chatName || "получатель выбран") + (tg.auto === false ? " · авто выкл" : "") : "не настроено", ICONS.alarm || ICONS.bolt]]],
         ["Расчёт зарплаты", [
           ["rate", "Ставка в час", state.hourlyRate + " ₪/ч", ICONS.coin],
           ["tax", "Налоги и пенсия", state.creditPoints + " балла" + (state.nofHagalil ? " · скидка " + state.benefitPct + "%" : "") + (state.includePension ? " · пенсия " + state.pensionPct + "%" : ""), ICONS.doc],
@@ -2558,7 +2645,7 @@ function wxShift(y, m, d, type) {
 const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "41";
+const APP_VERSION = "42";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
@@ -3139,6 +3226,7 @@ render();
 wxLoad(); setInterval(wxLoad, 15 * 60e3);
 if (fxOn() && isNewYearTime(new Date())) startSnow();
 setTimeout(checkNewAwards, 1500);
+setTimeout(tgFlush, 3000);
 if (tm.consent === undefined) setTimeout(() => { if (!state.showWizard && !document.querySelector(".modal-overlay")) showConsent(); }, 2500);
 else tmStart();
 if (IN_APP) setTimeout(syncApp, 500);
