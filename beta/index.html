@@ -1130,6 +1130,27 @@ function tgShiftLabel(t) {
   const base = baseType(t), nm = base.indexOf("morning") === 0 ? "Утро" : base.indexOf("day") === 0 ? "День" : "Ночь";
   return (t.indexOf("tor_") === 0 ? "⚡ торанут, " : "") + nm + " " + sp.hours + "ч (" + hhmm(sp.start % 24) + "–" + hhmm((sp.start + sp.hours) % 24) + ")";
 }
+// короткая запись смены для сообщения: «🌙 ночь 12ч ⚡»
+function shortShift(t) {
+  if (!t || t === "off") return "выходной";
+  if (t === "vac") return "🏖 отпуск";
+  const b = baseType(t), sp = SHIFT_SPEC[b] || {};
+  const nm = b.indexOf("morning") === 0 ? "🌅 утро" : b.indexOf("day") === 0 ? "☀️ день" : "🌙 ночь";
+  return nm + (sp.hours === 12 ? " 12ч" : "") + (t.indexOf("tor_") === 0 ? " ⚡" : "");
+}
+const B = (x) => tgMode() === "wa" ? "*" + x + "*" : x; // жирный — только WhatsApp понимает звёздочки
+const WD_low = ["вс","пн","вт","ср","чт","пт","сб"];
+const MON_GEN = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
+function dayShort(k) { const y = +k.slice(0, 4), m = +k.slice(5, 7) - 1, d = +k.slice(8, 10); return WD_low[new Date(y, m, d).getDay()] + " " + d + " " + MON_GEN[m].slice(0, 3); }
+function legendFor(types) {
+  const has = (re) => types.some(t => re.test(baseType(t || "off")));
+  const a = [];
+  if (has(/^morning/)) a.push("🌅 утро с 06:00" + (has(/^morning12/) ? " (12ч — до 18:00)" : " до 14:00"));
+  if (has(/^day/)) a.push("☀️ день" + (has(/^day$/) ? " 14:00–22:00" : "") + (has(/^day12/) ? (has(/^day$/) ? ", 12ч — 09:30–21:30" : " 09:30–21:30") : ""));
+  if (has(/^night/)) a.push("🌙 ночь с 22:00" + (has(/^night12/) ? " (12ч — до 10:00)" : " до 06:00"));
+  if (types.some(t => t && t.indexOf("tor_") === 0)) a.push("⚡ торанут — вышел в выходной");
+  return a.length ? "\n\n" + a.join("\n") : "";
+}
 const todayKey = () => { const n = new Date(); return dkey(n.getFullYear(), n.getMonth(), n.getDate()); };
 // график с сегодняшнего дня: { "2026-12-05": "night8", ... } (выходные не храним)
 function futureSchedule() { const t = todayKey(), o = {}; Object.keys(state.shifts).forEach(k => { const v = state.shifts[k].type; if (k >= t && v && v !== "off") o[k] = v; }); return o; }
@@ -1147,10 +1168,10 @@ function tgDiffText() {
   const old = tgSnapGet() || {}, cur = futureSchedule(), t = todayKey();
   const keys = [...new Set(Object.keys(old).concat(Object.keys(cur)))].filter(k => k >= t && (old[k] || "off") !== (cur[k] || "off")).sort();
   if (!keys.length) return null;
-  const who = tg.sign ? tg.sign + ": " : "";
-  const lines = keys.slice(0, 40).map(k => dayTitle(k) + " — " + tgShiftLabel(cur[k]) + (old[k] || cur[k] ? "  (было: " + tgShiftLabel(old[k]) + ")" : ""));
+  const who = tg.sign ? tg.sign + " — " : "";
+  const lines = keys.slice(0, 40).map(k => "▪️ " + dayShort(k) + ":  " + shortShift(old[k]) + "  ➜  " + B(shortShift(cur[k])));
   if (keys.length > 40) lines.push("…и ещё " + (keys.length - 40) + " дн.");
-  return "📅 " + who + "изменения в графике\n\n" + lines.join("\n");
+  return "📅 " + who + "изменения в графике\n\n" + lines.join("\n") + legendFor(keys.map(k => cur[k]).concat(keys.map(k => old[k])));
 }
 function tgFlush() {
   if (!tgReady() || tg.auto === false) return;
@@ -1188,10 +1209,18 @@ function updateSendBar() {
   x.addEventListener("click", () => { tgSnapSet(futureSchedule()); bar.remove(); });
   bar.appendChild(go); bar.appendChild(x);
 }
+// график месяца по неделям (вс–сб), только рабочие дни; выходные видны по пропускам
 function tgMonthText(y, m) {
-  const n = new Date(y, m + 1, 0).getDate(), lines = [];
-  for (let d = 1; d <= n; d++) { const k = dkey(y, m, d), t = (state.shifts[k] || {}).type; if (t && t !== "off") lines.push(dayTitle(k) + " — " + tgShiftLabel(t)); }
-  return "🗓 " + (tg.sign ? tg.sign + ": " : "") + "график на " + MONTHS_RU[m].toLowerCase() + " " + y + "\n\n" + (lines.join("\n") || "смен нет");
+  const n = new Date(y, m + 1, 0).getDate(), out = [], types = [];
+  let week = [], wStart = 1, cnt = 0;
+  const flush = (end) => { if (week.length) out.push(B(wStart + "–" + end + " " + MON_GEN[m]) + "\n" + week.join("\n")); else out.push(B(wStart + "–" + end + " " + MON_GEN[m]) + "\n   выходные"); week = []; };
+  for (let d = 1; d <= n; d++) {
+    const k = dkey(y, m, d), t = (state.shifts[k] || {}).type, wd = new Date(y, m, d).getDay();
+    if (wd === 0 && d > 1) { flush(d - 1); wStart = d; }
+    if (t && t !== "off") { week.push("   " + WD_low[wd] + " " + d + "  " + shortShift(t)); types.push(t); cnt++; }
+  }
+  flush(n);
+  return "🗓 " + (tg.sign ? tg.sign + " — " : "") + "смены на " + MONTHS_RU[m].toLowerCase() + " " + y + "  (" + cnt + ")\n\n" + out.join("\n\n") + legendFor(types);
 }
 function renderTgPage() {
   const w = el("div"), card = el("div", { class:"settings-card" }), mode = tgMode();
@@ -2688,7 +2717,7 @@ function wxShift(y, m, d, type) {
 const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "43";
+const APP_VERSION = "44";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
