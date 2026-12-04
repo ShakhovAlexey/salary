@@ -2284,7 +2284,7 @@ function renderTimesheetCard() {
 const IN_APP = !!(window.Android && window.Android.isApp);
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "39.1";
+const APP_VERSION = "39.2";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };
@@ -2411,6 +2411,10 @@ function renderAppAlarmCard() {
   perm.addEventListener("click", () => window.Android.openAppSettings());
   card.appendChild(perm);
   card.appendChild(el("div", { style:"font-size:11px;color:#8391a7;margin-top:6px", text:"На Xiaomi включи: Автозапуск; Экран блокировки; Всплывающие окна в фоне; Контроль активности → Нет ограничений." }));
+  // обновление самого APK: ссылка не на сайт приложения, чтобы открылась в браузере и скачалась
+  const upd = el("a", { class:"toggle-btn", style:"margin-top:12px;justify-content:center;text-decoration:none", href:"https://github.com/ShakhovAlexey/salary/raw/main/Zarplata.apk", text:"⬇️ Скачать новую версию APK" + (window.Android && typeof window.Android.shareImage === "function" ? " (у тебя 1.1 — свежая)" : "") });
+  card.appendChild(upd);
+  card.appendChild(el("div", { style:"font-size:11px;color:#8391a7;margin-top:6px", text:"Скачается в браузере. Открой файл и нажми «Обновить» — смены и будильники сохранятся." }));
   return card;
 }
 function renderPayslipCard(netCalc) {
