@@ -1193,6 +1193,76 @@ function chatLink(text) {
   return "https://t.me/+" + to.replace(/\D/g, "").replace(/^0/, "972") + "?text=" + enc;
 }
 function openChat(text) { const u = chatLink(text); if (IN_APP) location.href = u; else window.open(u, "_blank") || (location.href = u); }
+
+// ── График картинкой, как календарь в приложении ──
+function drawScheduleImage(y, m, changed, changes) {
+  const S = 3, W = 360, P = 14, G = 4, cw = (W - 2 * P - 6 * G) / 7, ch = 54;
+  const first = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate(), rows = Math.ceil((first + n) / 7);
+  const types = []; for (let d = 1; d <= n; d++) { const t = (state.shifts[dkey(y, m, d)] || {}).type; if (t && t !== "off") types.push(t); }
+  const legend = [];
+  const has = (re) => types.some(t => re.test(baseType(t)));
+  if (has(/^morning/)) legend.push([SHIFT_TYPES.morning.color, "Утро 06:00–14:00" + (has(/^morning12/) ? " · 12ч до 18:00" : "")]);
+  if (has(/^day/)) legend.push([SHIFT_TYPES.day.color, (has(/^day$/) ? "День 14:00–22:00" : "День") + (has(/^day12/) ? " · 12ч 09:30–21:30" : "")]);
+  if (has(/^night/)) legend.push([SHIFT_TYPES.night8.color, "Ночь 22:00–06:00" + (has(/^night12/) ? " · 12ч до 10:00" : "")]);
+  if (types.indexOf("vac") >= 0) legend.push([SHIFT_TYPES.vac.color, "Отпуск"]);
+  if (types.some(t => t.indexOf("tor_") === 0)) legend.push(["#c4b5fd", "⚡ торанут — вышел в выходной"]);
+  const chg = (changes || []).slice(0, 8);
+  const gridTop = 84, gridH = rows * (ch + G), legTop = gridTop + gridH + 8;
+  const chgTop = legTop + legend.length * 18 + (chg.length ? 14 : 0);
+  const H = chgTop + (chg.length ? 18 + chg.length * 17 : 0) + 26;
+  const cv = document.createElement("canvas"); cv.width = W * S; cv.height = H * S;
+  const c = cv.getContext("2d"); c.scale(S, S);
+  const F = (w, sz) => w + " " + sz + "px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const rr = (x, yy, w, h, r) => { c.beginPath(); c.moveTo(x + r, yy); c.arcTo(x + w, yy, x + w, yy + h, r); c.arcTo(x + w, yy + h, x, yy + h, r); c.arcTo(x, yy + h, x, yy, r); c.arcTo(x, yy, x + w, yy, r); c.closePath(); };
+  c.fillStyle = "#0b1120"; c.fillRect(0, 0, W, H);
+  c.fillStyle = "#fff"; c.font = F("800", 21); c.textBaseline = "alphabetic";
+  c.fillText(MONTHS_RU[m] + " " + y, P, 32);
+  const hrs = types.reduce((a, t) => a + ((SHIFT_SPEC[baseType(t)] || {}).hours || 0), 0);
+  c.fillStyle = "#94a3b8"; c.font = F("600", 12);
+  const ns = types.filter(t => t !== "vac").length, pl = (n, a, b, c5) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c5;
+  c.fillText((tg.sign ? tg.sign + " · " : "") + ns + " " + pl(ns, "смена", "смены", "смен") + " · " + hrs + " ч", P, 51);
+  ["вс","пн","вт","ср","чт","пт","сб"].forEach((w, i) => { c.fillStyle = i === 6 ? "#fbbf24" : "#64748b"; c.font = F("700", 11); c.textAlign = "center"; c.fillText(w, P + i * (cw + G) + cw / 2, 75); });
+  c.textAlign = "left";
+  for (let d = 1; d <= n; d++) {
+    const idx = first + d - 1, col = idx % 7, row = Math.floor(idx / 7);
+    const x = P + col * (cw + G), yy = gridTop + row * (ch + G), k = dkey(y, m, d);
+    const t = (state.shifts[k] || {}).type || "off", def = SHIFT_TYPES[t] || SHIFT_TYPES.off, off = t === "off";
+    rr(x, yy, cw, ch, 7); c.fillStyle = def.color; c.fill();
+    if (changed && changed.indexOf(k) >= 0) { c.lineWidth = 3; c.strokeStyle = "#fde047"; rr(x + 1.5, yy + 1.5, cw - 3, ch - 3, 6); c.stroke(); }
+    else if (t.indexOf("tor_") === 0) { c.lineWidth = 2; c.strokeStyle = "#c4b5fd"; rr(x + 1, yy + 1, cw - 2, ch - 2, 6); c.stroke(); }
+    const holy = isHoly(y, m, d);
+    c.fillStyle = off ? (holy || col === 6 ? "#fbbf24" : "#64748b") : "#fff"; c.font = F("800", 14); c.fillText(String(d), x + 5, yy + 17);
+    if (t.indexOf("tor_") === 0) { c.font = F("700", 11); c.fillText("⚡", x + cw - 15, yy + 15); }
+    if (!off) {
+      const b = baseType(t), sp = SHIFT_SPEC[b] || {};
+      const nm = t === "vac" ? "Отпуск" : b.indexOf("morning") === 0 ? "Утро" : b.indexOf("day") === 0 ? "День" : "Ночь";
+      c.fillStyle = "#fff"; c.font = F("800", 11); c.fillText(nm, x + 5, yy + 33);
+      if (sp.hours) { c.font = F("600", 10); c.fillStyle = "rgba(255,255,255,.85)"; c.fillText(sp.hours + " ч", x + 5, yy + 47); }
+    }
+  }
+  legend.forEach(([col, txt], i) => { const ly = legTop + i * 18; rr(P, ly, 11, 11, 3); c.fillStyle = col; c.fill(); c.fillStyle = "#cbd5e1"; c.font = F("600", 11.5); c.fillText(txt, P + 18, ly + 10); });
+  if (chg.length) {
+    c.fillStyle = "#fde047"; c.font = F("800", 12.5); c.fillText("Изменения (обведены жёлтым):", P, chgTop + 12);
+    chg.forEach((line, i) => { c.fillStyle = "#e2e8f0"; c.font = F("600", 12); c.fillText(line, P, chgTop + 30 + i * 17); });
+  }
+  c.fillStyle = "#475569"; c.font = F("600", 9.5); c.fillText("приложение «Зарплата»", P, H - 9);
+  return cv;
+}
+// отправить картинку: в APK — прямо в чат, в браузере — через «Поделиться»
+function shareScheduleImage(y, m, changed, changes, caption) {
+  const cv = drawScheduleImage(y, m, changed, changes), b64 = cv.toDataURL("image/png").split(",")[1];
+  const target = tgMode() === "wa" ? "wa:" + String(tg.to || "").replace(/\D/g, "").replace(/^0/, "972") : tgMode() === "tg" ? "tg" : "";
+  if (IN_APP && window.Android && typeof window.Android.shareImage === "function") { window.Android.shareImage(b64, caption || "", target); return; }
+  cv.toBlob(bl => {
+    const f = new File([bl], "grafik.png", { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], text: caption || "" }).catch(() => {}); return; }
+    // нет «Поделиться» (старый APK, компьютер) — отправляем текстом
+    if (IN_APP) alert("Чтобы отправлять картинкой, обнови APK (Будильник → Скачать APK). Сейчас отправлю текстом.");
+    openChat(caption || tgMonthText(y, m));
+  }, "image/png");
+}
+const imageMode = () => tg.format !== "text";
+
 // плашка «Отправить изменения» над нижней панелью
 function updateSendBar() {
   let bar = document.getElementById("send-bar");
@@ -1204,7 +1274,16 @@ function updateSendBar() {
   if (!bar) { bar = el("div", { id:"send-bar", class:"send-bar" }); document.body.appendChild(bar); }
   bar.innerHTML = "";
   const go = el("button", { class:"send-go", text: (tgMode() === "wa" ? "🟢 WhatsApp" : "✈️ Telegram") + ": отправить изменения (" + Math.max(1, n) + ")" });
-  go.addEventListener("click", () => { const t = tgDiffText(); tgSnapSet(futureSchedule()); bar.remove(); track("send/" + tgMode(), true); if (t) openChat(t); });
+  go.addEventListener("click", () => {
+    const t = tgDiffText(), old = tgSnapGet() || {}, cur = futureSchedule(), tk = todayKey();
+    const keys = [...new Set(Object.keys(old).concat(Object.keys(cur)))].filter(k => k >= tk && (old[k] || "off") !== (cur[k] || "off")).sort();
+    tgSnapSet(cur); bar.remove(); track("send/" + tgMode() + (imageMode() ? "-img" : ""), true);
+    if (!t) return;
+    if (!imageMode()) { openChat(t); return; }
+    const k0 = keys[0], y = +k0.slice(0, 4), m = +k0.slice(5, 7) - 1;
+    const lines = keys.map(k => dayShort(k) + ":  " + shortShift(old[k]).replace(/^\S+ /, "") + " → " + shortShift(cur[k]).replace(/^\S+ /, ""));
+    shareScheduleImage(y, m, keys, lines, "📅 " + (tg.sign ? tg.sign + " — " : "") + "изменения в графике");
+  });
   const x = el("button", { class:"send-x", text:"✕", title:"не отправлять" });
   x.addEventListener("click", () => { tgSnapSet(futureSchedule()); bar.remove(); });
   bar.appendChild(go); bar.appendChild(x);
@@ -1235,7 +1314,11 @@ function renderTgPage() {
     if (mode === "tg") card.appendChild(el("div", { class:"hint", style:"margin-top:6px", text:"Надёжнее всего @username (Настройки Telegram → Имя пользователя у получателя). По номеру Telegram откроет чат, только если человек не скрыл номер." }));
     f("Подпись в сообщениях (необязательно)", tg.sign, "например: Алексей", v => { tg.sign = v; tgSave(); });
     if (manualReady()) {
-      btn("📤 Отправить график на " + MONTHS_RU[state.month].toLowerCase(), () => openChat(tgMonthText(state.year, state.month)), true);
+      btn("📤 Отправить график на " + MONTHS_RU[state.month].toLowerCase(), () => { if (imageMode()) shareScheduleImage(state.year, state.month, [], [], "🗓 " + (tg.sign ? tg.sign + " — " : "") + "смены на " + MONTHS_RU[state.month].toLowerCase()); else openChat(tgMonthText(state.year, state.month)); }, true);
+      const fseg = el("div", { class:"seg", style:"margin-top:12px" });
+      [["img","🖼 Картинкой"],["text","📝 Текстом"]].forEach(([k, t2]) => { const b = el("button", { class:"seg-btn" + ((k === "img") === imageMode() ? " on" : ""), text: t2 }); b.addEventListener("click", () => { tg.format = k; tgSave(); render(); }); fseg.appendChild(b); });
+      card.appendChild(el("div", { class:"field-label", text:"Как отправлять" })); card.appendChild(fseg);
+      if (imageMode()) card.appendChild(el("div", { class:"hint", style:"margin-top:6px", text: IN_APP ? "В APK картинка сразу открывается в чате с получателем (нужен APK версии 1.1 и новее)." : "В браузере откроется «Поделиться» — выбери WhatsApp или Telegram и получателя." }));
       btn("Проверить: открыть чат", () => openChat("Проверка: сюда буду присылать изменения графика 📅"));
     }
     w.appendChild(card); return w;
@@ -2717,7 +2800,7 @@ function wxShift(y, m, d, type) {
 const hhmm = (h) => p2(Math.floor(h)) + ":" + (h % 1 ? "30" : "00");
 
 // ── Анонимная статистика (GoatCounter), только с согласия. Ни сумм, ни смен, ни имён ──
-const APP_VERSION = "44";
+const APP_VERSION = "45";
 const TM_KEY = "salary_tm";
 const tm = (() => { try { return JSON.parse(localStorage.getItem(TM_KEY)) || {}; } catch (e) { return {}; } })();
 const tmSave = () => { try { localStorage.setItem(TM_KEY, JSON.stringify(tm)); } catch (e) {} };

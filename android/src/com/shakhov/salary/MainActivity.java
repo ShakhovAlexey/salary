@@ -108,6 +108,24 @@ public class MainActivity extends Activity {
             } catch (Exception e) { toast("Не удалось сохранить: " + e.getMessage()); return "error"; }
         }
 
+        /** Картинка графика: target "wa:972..." — сразу в чат WhatsApp, "tg" — в Telegram, "" — выбор приложения. */
+        @JavascriptInterface public void shareImage(String b64, String text, String target) {
+            try {
+                byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(ShareProvider.file(MainActivity.this))) { o.write(data); }
+                Uri u = Uri.parse("content://" + ShareProvider.AUTH + "/grafik.png?t=" + System.currentTimeMillis());
+                final Intent i = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (text != null && text.length() > 0) i.putExtra(Intent.EXTRA_TEXT, text);
+                if (target != null && target.startsWith("wa:")) { i.setPackage("com.whatsapp"); i.putExtra("jid", target.substring(3) + "@s.whatsapp.net"); }
+                else if ("tg".equals(target)) i.setPackage("org.telegram.messenger");
+                runOnUiThread(() -> {
+                    try { startActivity(i); }
+                    catch (Exception e) { i.setPackage(null); i.removeExtra("jid"); startActivity(Intent.createChooser(i, "Отправить график")); }
+                });
+            } catch (Exception e) { toast("Не удалось отправить картинку: " + e.getMessage()); }
+        }
+
         @JavascriptInterface public void shareText(String title, String text) {
             Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, title);
             startActivity(Intent.createChooser(i, title));
